@@ -43,7 +43,7 @@ from sklearn.preprocessing import StandardScaler
 # Pre-Registered Specification Constants
 # ---------------------------------------------------------------------------
 
-SCRIPT_VERSION = "v1.0"
+SCRIPT_VERSION = "v1.1"
 BASE_MODEL_ID = "Qwen/Qwen2.5-0.5B-Instruct"
 TARGET_MODULES = ("q_proj", "k_proj", "v_proj", "o_proj")
 NUM_LAYERS = 24
@@ -512,12 +512,14 @@ def sample_structured_block_mask(
                 for p_i in masked_projs:
                     masks[b, l_i * NUM_PROJS + p_i] = True
         else:
-            # Contiguous depth-block mask: mask 2 contiguous blocks summing to half_layers
-            blk = max(1, half_layers // 2)
-            start1 = int(gen.integers(0, max(1, half_layers - blk + 1)))
-            start2 = int(gen.integers(half_layers, max(half_layers + 1, num_layers - blk + 1)))
-            masked_layers = list(range(start1, start1 + blk)) + list(range(start2, start2 + (half_layers - blk)))
-            for l_i in masked_layers[:half_layers]:
+            # Contiguous depth-block mask: mask 2 disjoint contiguous blocks summing to half_layers
+            assert num_layers % 2 == 0, f"num_layers must be even, got {num_layers}"
+            blk1 = max(1, half_layers // 2)
+            blk2 = half_layers - blk1
+            start1 = int(gen.integers(0, half_layers - blk1 + 1))
+            start2 = int(gen.integers(half_layers, num_layers - blk2 + 1))
+            masked_layers = list(range(start1, start1 + blk1)) + list(range(start2, start2 + blk2))
+            for l_i in masked_layers:
                 masks[b, l_i * NUM_PROJS : (l_i + 1) * NUM_PROJS] = True
     return torch.from_numpy(masks).to(device=device)
 
@@ -553,7 +555,7 @@ class WeightTransformerBackbone(nn.Module):
             batch_first=True,
             norm_first=True,
         )
-        self.transformer = nn.TransformerEncoder(enc_layer, num_layers=enc_layers)
+        self.transformer = nn.TransformerEncoder(enc_layer, num_layers=enc_layers, enable_nested_tensor=False)
         self.norm = nn.LayerNorm(d_model)
 
     def pos_embed(self, layer_ids: torch.Tensor, proj_ids: torch.Tensor) -> torch.Tensor:
@@ -636,7 +638,7 @@ class WeightVAE(nn.Module):
             batch_first=True,
             norm_first=True,
         )
-        self.dec_Context = nn.TransformerEncoder(dec_layer, num_layers=2)
+        self.dec_Context = nn.TransformerEncoder(dec_layer, num_layers=2, enable_nested_tensor=False)
         self.dec_head = nn.Linear(d_model, token_dim)
 
     def training_loss(self, tokens: torch.Tensor, layer_ids: torch.Tensor, proj_ids: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
@@ -693,7 +695,7 @@ class WeightJEPA(nn.Module):
             batch_first=True,
             norm_first=True,
         )
-        self.predictor = nn.TransformerEncoder(p_layer, num_layers=2)
+        self.predictor = nn.TransformerEncoder(p_layer, num_layers=2, enable_nested_tensor=False)
         self.pred_out = nn.Sequential(nn.LayerNorm(pred_dim), nn.Linear(pred_dim, d_model))
 
     @torch.no_grad()

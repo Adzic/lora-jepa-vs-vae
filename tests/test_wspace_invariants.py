@@ -102,13 +102,13 @@ def test_tokenizer_unit_norm_scale_and_gauge_invariance() -> None:
     assert np.max(np.abs(out1["tokens"] - out_eq["tokens"])) < 1e-6
 
 
-def test_structured_block_mask_exact_50_percent() -> None:
-    rng = np.random.default_rng(12345)
-    num_layers = 6  # 24 structural tokens
+@pytest.mark.parametrize("num_layers", [4, 6, 10, 24])
+def test_structured_block_mask_exact_50_percent(num_layers: int) -> None:
+    rng = np.random.default_rng(12345 + num_layers)
     mask = sample_structured_block_mask(batch_size=40, num_layers=num_layers, device="cpu", rng=rng)
     assert mask.shape == (40, num_layers * 4)
     assert mask.dtype == torch.bool
-    # Every single sample in the batch must mask EXACTLY 50% (12 of 24) tokens
+    # Every single sample in the batch must mask EXACTLY 50% tokens across both odd and even half_layers
     assert torch.all(mask.sum(dim=1) == (num_layers * 2))
 
 
