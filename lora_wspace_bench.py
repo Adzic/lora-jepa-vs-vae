@@ -36,7 +36,9 @@ import torch.nn.functional as F
 from safetensors.torch import load_file
 from scipy.stats import spearmanr
 from sklearn.linear_model import Ridge
-from sklearn.metrics import average_precision_score, roc_auc_score
+from sklearn.metrics import average_precision_score, r2_score, roc_auc_score
+from sklearn.model_selection import cross_val_predict
+from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 # ---------------------------------------------------------------------------
@@ -1844,8 +1846,8 @@ def stage_eval_benchmarks(artifact_dir: Path, n_pretrain: int) -> None:
         vecs[f"{name} (256d)"] = v_g
         vecs[f"{name} (1024d)"] = v_p
 
-        reg = Ridge(alpha=10.0).fit(StandardScaler().fit_transform(v_p), nat_frob_arr)
-        r2_norm = max(0.0, float(reg.score(StandardScaler().fit_transform(v_p), nat_frob_arr)))
+        oof_pred = cross_val_predict(make_pipeline(StandardScaler(), Ridge(alpha=10.0)), v_p, nat_frob_arr, cv=5)
+        r2_norm = max(0.0, float(r2_score(nat_frob_arr, oof_pred)))
         health[name] = {
             "effective_rank_1024d": round(_effective_rank(v_p), 3),
             "natural_norm_r2_leakage": round(r2_norm, 4),

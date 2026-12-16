@@ -7,3 +7,4 @@ artifacts*/
 *.npz
 *.parquet
 .DS_Store
+*_v1_*.ipynb
