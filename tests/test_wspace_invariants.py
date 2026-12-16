@@ -16,6 +16,7 @@ from lora_wspace_bench import (
     WeightVAE,
     _effective_rank,
     _mantel_spearman,
+    _normalize_tokens_unit_rms,
     _pairwise_jsd,
     build_zoo_registry,
     canonicalize_lora_layer,
@@ -186,3 +187,20 @@ def test_jsd_mantel_and_effective_rank_helpers() -> None:
     X_col = np.ones((16, 1)) @ rng.standard_normal((1, 64)) + 1e-7 * X_iso
     assert _effective_rank(X_iso) > 8.0
     assert _effective_rank(X_col) > 0.0
+
+
+def test_unit_rms_and_leak_free_pretrain_centering() -> None:
+    torch.manual_seed(19)
+    tokens = torch.randn((5, 24, 128), dtype=torch.float32) * 0.02
+    normed = _normalize_tokens_unit_rms(tokens)
+    rms_per_tok = normed.pow(2).mean(dim=-1)
+    assert torch.allclose(rms_per_tok, torch.ones_like(rms_per_tok), atol=1e-5)
+
+    layer_ids = torch.arange(6).repeat_interleave(4).unsqueeze(0).expand(5, -1)
+    proj_ids = torch.arange(4).repeat(6).unsqueeze(0).expand(5, -1)
+    mae = WeightMAE(token_dim=128, num_layers=6, d_model=64)
+    mae.eval()
+    mae.fit_pretrain_center(tokens, layer_ids, proj_ids)
+    g, p = mae.encode(tokens, layer_ids, proj_ids)
+    assert float(g.mean(dim=0).abs().max().item()) < 1e-5
+    assert float(p.mean(dim=0).abs().max().item()) < 1e-5

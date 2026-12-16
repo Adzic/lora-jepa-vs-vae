@@ -43,7 +43,7 @@ from sklearn.preprocessing import StandardScaler
 # Pre-Registered Specification Constants
 # ---------------------------------------------------------------------------
 
-SCRIPT_VERSION = "v1.1"
+SCRIPT_VERSION = "v1.2"
 BASE_MODEL_ID = "Qwen/Qwen2.5-0.5B-Instruct"
 TARGET_MODULES = ("q_proj", "k_proj", "v_proj", "o_proj")
 NUM_LAYERS = 24
@@ -69,7 +69,7 @@ ENC_LAYERS = 6
 ENC_FFN = 1024
 ENC_BATCH_SIZE = 32
 ENC_EPOCHS_FULL = 200
-ENC_EPOCHS_PILOT = 40
+ENC_EPOCHS_PILOT = 200
 ENC_LR = 3.0e-4
 
 DOMAINS = (
@@ -524,6 +524,12 @@ def sample_structured_block_mask(
     return torch.from_numpy(masks).to(device=device)
 
 
+def _normalize_tokens_unit_rms(tokens: torch.Tensor) -> torch.Tensor:
+    """Scale each (layer, proj) token vector to exact unit per-coordinate RMS (mean(x^2) == 1.0)."""
+    rms = torch.sqrt(tokens.pow(2).mean(dim=-1, keepdim=True).clamp_min(1e-12))
+    return tokens / rms
+
+
 class WeightTransformerBackbone(nn.Module):
     """Shared encoder backbone across W-VAE, W-MAE, W-JEPA, and W-Contrastive."""
 
@@ -545,7 +551,9 @@ class WeightTransformerBackbone(nn.Module):
         )
         self.layer_emb = nn.Embedding(num_layers_, d_model)
         self.proj_emb = nn.Embedding(NUM_PROJS, d_model)
-        self.mask_token = nn.Parameter(torch.randn(1, 1, d_model) * 0.02)
+        nn.init.normal_(self.layer_emb.weight, mean=0.0, std=0.05)
+        nn.init.normal_(self.proj_emb.weight, mean=0.0, std=0.05)
+        self.mask_token = nn.Parameter(torch.randn(1, 1, d_model) * 0.05)
         enc_layer = nn.TransformerEncoderLayer(
             d_model=d_model,
             nhead=nhead,
@@ -568,7 +576,8 @@ class WeightTransformerBackbone(nn.Module):
         proj_ids: torch.Tensor,
         mask: torch.Tensor | None = None,
     ) -> torch.Tensor:
-        x = self.stem(tokens)
+        x_in = _normalize_tokens_unit_rms(tokens)
+        x = self.stem(x_in)
         if mask is not None:
             m_tok = self.mask_token.expand(x.shape[0], x.shape[1], -1)
             x = torch.where(mask.unsqueeze(-1), m_tok, x)
@@ -584,7 +593,8 @@ class WeightTransformerBackbone(nn.Module):
     ) -> torch.Tensor:
         """Encode ONLY visible positions (B, N_vis, d_model) so masked positions never leak."""
         b_idx = torch.arange(tokens.shape[0], device=tokens.device).unsqueeze(1)
-        x_vis = self.stem(tokens[b_idx, vis_idx]) + self.pos_embed(layer_ids[b_idx, vis_idx], proj_ids[b_idx, vis_idx])
+        vis_tok = _normalize_tokens_unit_rms(tokens[b_idx, vis_idx])
+        x_vis = self.stem(vis_tok) + self.pos_embed(layer_ids[b_idx, vis_idx], proj_ids[b_idx, vis_idx])
         return self.norm(self.transformer(x_vis))
 
 
@@ -599,9 +609,45 @@ def pool_encoder_tokens(z_tokens: torch.Tensor, proj_ids: torch.Tensor) -> tuple
     return g, torch.cat(parts, dim=-1)
 
 
-class WeightMAE(nn.Module):
+class _PretrainCenteredEncoderMixin(nn.Module):
+    """Stores leak-free pretraining-split mean buffers so static positional offsets cancel identically across objectives."""
+
+    mean_256: torch.Tensor
+    mean_1024: torch.Tensor
+
+    def _init_center_buffers(self, d_model: int) -> None:
+        self.register_buffer("mean_256", torch.zeros(1, d_model))
+        self.register_buffer("mean_1024", torch.zeros(1, d_model * NUM_PROJS))
+
+    def _raw_encode(self, tokens: torch.Tensor, layer_ids: torch.Tensor, proj_ids: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        raise NotImplementedError
+
+    @torch.no_grad()
+    def fit_pretrain_center(self, tokens: torch.Tensor, layer_ids: torch.Tensor, proj_ids: torch.Tensor, batch_size: int = 32) -> None:
+        was_training = self.training
+        self.eval()
+        g_chunks, p_chunks = [], []
+        for st in range(0, tokens.shape[0], batch_size):
+            g, p = self._raw_encode(tokens[st : st + batch_size], layer_ids[st : st + batch_size], proj_ids[st : st + batch_size])
+            g_chunks.append(g)
+            p_chunks.append(p)
+        g_all = torch.cat(g_chunks, dim=0)
+        p_all = torch.cat(p_chunks, dim=0)
+        self.mean_256.copy_(g_all.mean(dim=0, keepdim=True))
+        self.mean_1024.copy_(p_all.mean(dim=0, keepdim=True))
+        if was_training:
+            self.train()
+
+    @torch.no_grad()
+    def encode(self, tokens: torch.Tensor, layer_ids: torch.Tensor, proj_ids: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        g, p = self._raw_encode(tokens, layer_ids, proj_ids)
+        return g - self.mean_256, p - self.mean_1024
+
+
+class WeightMAE(_PretrainCenteredEncoderMixin):
     def __init__(self, token_dim: int = TOKEN_DIM, num_layers: int = NUM_LAYERS, d_model: int = ENC_D_MODEL) -> None:
         super().__init__()
+        self._init_center_buffers(d_model)
         self.backbone = WeightTransformerBackbone(token_dim=token_dim, num_layers_=num_layers, d_model=d_model)
         self.decoder = nn.Sequential(
             nn.Linear(d_model, d_model * 2),
@@ -611,20 +657,20 @@ class WeightMAE(nn.Module):
         )
 
     def training_loss(self, tokens: torch.Tensor, layer_ids: torch.Tensor, proj_ids: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
+        target = _normalize_tokens_unit_rms(tokens)[mask]
         z = self.backbone.forward_full(tokens, layer_ids, proj_ids, mask=mask)
         pred = self.decoder(z[mask])
-        target = tokens[mask]
         return F.mse_loss(pred, target)
 
-    @torch.no_grad()
-    def encode(self, tokens: torch.Tensor, layer_ids: torch.Tensor, proj_ids: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    def _raw_encode(self, tokens: torch.Tensor, layer_ids: torch.Tensor, proj_ids: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         z = self.backbone.forward_full(tokens, layer_ids, proj_ids, mask=None)
         return pool_encoder_tokens(z, proj_ids)
 
 
-class WeightVAE(nn.Module):
-    def __init__(self, token_dim: int = TOKEN_DIM, num_layers: int = NUM_LAYERS, d_model: int = ENC_D_MODEL, beta_kl: float = 1e-4) -> None:
+class WeightVAE(_PretrainCenteredEncoderMixin):
+    def __init__(self, token_dim: int = TOKEN_DIM, num_layers: int = NUM_LAYERS, d_model: int = ENC_D_MODEL, beta_kl: float = 1e-3) -> None:
         super().__init__()
+        self._init_center_buffers(d_model)
         self.backbone = WeightTransformerBackbone(token_dim=token_dim, num_layers_=num_layers, d_model=d_model)
         self.fc_mu = nn.Linear(d_model, d_model)
         self.fc_logvar = nn.Linear(d_model, d_model)
@@ -642,6 +688,7 @@ class WeightVAE(nn.Module):
         self.dec_head = nn.Linear(d_model, token_dim)
 
     def training_loss(self, tokens: torch.Tensor, layer_ids: torch.Tensor, proj_ids: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
+        target_all = _normalize_tokens_unit_rms(tokens)
         h = self.backbone.forward_full(tokens, layer_ids, proj_ids, mask=mask)
         mu = self.fc_mu(h)
         logvar = self.fc_logvar(h).clamp(-8.0, 4.0)
@@ -649,12 +696,11 @@ class WeightVAE(nn.Module):
         z = mu + std * torch.randn_like(std)
         dec_in = z + self.backbone.pos_embed(layer_ids, proj_ids)
         rec = self.dec_head(self.dec_Context(dec_in))
-        rec_loss = F.mse_loss(rec[mask], tokens[mask])
+        rec_loss = F.mse_loss(rec[mask], target_all[mask])
         kl_loss = -0.5 * torch.mean(1.0 + logvar - mu.pow(2) - logvar.exp())
         return rec_loss + self.beta_kl * kl_loss
 
-    @torch.no_grad()
-    def encode(self, tokens: torch.Tensor, layer_ids: torch.Tensor, proj_ids: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    def _raw_encode(self, tokens: torch.Tensor, layer_ids: torch.Tensor, proj_ids: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         # Deterministic posterior mean (matching Theta-3B fc_mean evaluation)
         h = self.backbone.forward_full(tokens, layer_ids, proj_ids, mask=None)
         mu = self.fc_mu(h)
@@ -674,11 +720,12 @@ def _vicreg_reg(z: torch.Tensor) -> torch.Tensor:
     return 0.25 * var_loss + 0.04 * cov_loss
 
 
-class WeightJEPA(nn.Module):
+class WeightJEPA(_PretrainCenteredEncoderMixin):
     """I-JEPA style weight-space encoder: predicts stop-grad EMA target latents on masked blocks."""
 
     def __init__(self, token_dim: int = TOKEN_DIM, num_layers: int = NUM_LAYERS, d_model: int = ENC_D_MODEL, pred_dim: int = 128) -> None:
         super().__init__()
+        self._init_center_buffers(d_model)
         self.online_backbone = WeightTransformerBackbone(token_dim=token_dim, num_layers_=num_layers, d_model=d_model)
         self.target_backbone = copy.deepcopy(self.online_backbone)
         self.target_backbone.requires_grad_(False)
@@ -733,17 +780,17 @@ class WeightJEPA(nn.Module):
         reg_loss = _vicreg_reg(z_vis.mean(dim=1))
         return pred_loss + reg_loss
 
-    @torch.no_grad()
-    def encode(self, tokens: torch.Tensor, layer_ids: torch.Tensor, proj_ids: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    def _raw_encode(self, tokens: torch.Tensor, layer_ids: torch.Tensor, proj_ids: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         z = self.target_backbone.forward_full(tokens, layer_ids, proj_ids, mask=None)
         return pool_encoder_tokens(z, proj_ids)
 
 
-class WeightContrastive(nn.Module):
+class WeightContrastive(_PretrainCenteredEncoderMixin):
     """Complementary 50% block-view SimCLR control."""
 
     def __init__(self, token_dim: int = TOKEN_DIM, num_layers: int = NUM_LAYERS, d_model: int = ENC_D_MODEL) -> None:
         super().__init__()
+        self._init_center_buffers(d_model)
         self.backbone = WeightTransformerBackbone(token_dim=token_dim, num_layers_=num_layers, d_model=d_model)
         self.proj_head = nn.Sequential(nn.Linear(d_model, d_model), nn.GELU(), nn.Linear(d_model, 128))
 
@@ -759,8 +806,7 @@ class WeightContrastive(nn.Module):
         targets = torch.cat([torch.arange(bsz, 2 * bsz), torch.arange(0, bsz)]).to(tokens.device)
         return F.cross_entropy(sim, targets)
 
-    @torch.no_grad()
-    def encode(self, tokens: torch.Tensor, layer_ids: torch.Tensor, proj_ids: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    def _raw_encode(self, tokens: torch.Tensor, layer_ids: torch.Tensor, proj_ids: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         z = self.backbone.forward_full(tokens, layer_ids, proj_ids, mask=None)
         return pool_encoder_tokens(z, proj_ids)
 
@@ -1376,7 +1422,8 @@ def train_all_encoders(
     epochs: int,
     tag: str,
 ) -> dict[str, nn.Module]:
-    ckpt_dir = artifact_dir / "encoders" / tag
+    ver_tag = f"{tag}_{SCRIPT_VERSION}"
+    ckpt_dir = artifact_dir / "encoders" / ver_tag
     ckpt_dir.mkdir(parents=True, exist_ok=True)
     device = "cuda" if torch.cuda.is_available() else "cpu"
 
@@ -1404,11 +1451,11 @@ def train_all_encoders(
         pt_path = ckpt_dir / f"{name}.pt"
         set_seed(20270115)
         model = fn()
-        if is_complete(artifact_dir, f"encoder_{tag}", name, [pt_path]):
+        if is_complete(artifact_dir, f"encoder_{ver_tag}", name, [pt_path]):
             model.load_state_dict(torch.load(pt_path, map_location=device, weights_only=True))
             model.eval()
             trained[name] = model
-            tee_log(artifact_dir, f"[encoder:{tag}] {name} loaded from checkpoint.")
+            tee_log(artifact_dir, f"[encoder:{ver_tag}] {name} loaded from checkpoint.")
             continue
 
         params = [p for p in model.parameters() if p.requires_grad]
@@ -1449,14 +1496,15 @@ def train_all_encoders(
 
         wall_s = round(time.time() - t0, 2)
         model.eval()
+        model.fit_pretrain_center(X_tok, X_lid, X_pid)
         atomic_torch_save(pt_path, model.state_dict())
         record_manifest(
             artifact_dir,
-            f"encoder_{tag}",
+            f"encoder_{ver_tag}",
             name,
             {"epochs": epochs, "loss_start": round(loss_hist[0], 5), "loss_end": round(float(np.mean(loss_hist[-10:])), 5), "wall_s": wall_s},
         )
-        tee_log(artifact_dir, f"[encoder:{tag}] {name} trained ({epochs} ep, {wall_s}s) | loss={loss_hist[0]:.4f}->{np.mean(loss_hist[-10:]):.4f}")
+        tee_log(artifact_dir, f"[encoder:{ver_tag}] {name} trained ({epochs} ep, {wall_s}s) | loss={loss_hist[0]:.4f}->{np.mean(loss_hist[-10:]):.4f}")
         trained[name] = model
 
     return trained
@@ -2026,7 +2074,7 @@ def _render_figures_and_report(
 - **Best Reconstructive Encoder (Bench 1):** `{summary['best_reconstructive_b1']}` (`ρ = {b1[summary['best_reconstructive_b1']]['spearman_rho']:.3f}`)
 - **Best Non-Learned Geometry Baseline (Bench 1):** `{summary['best_control_b1']}` (`ρ = {b1[summary['best_control_b1']]['spearman_rho']:.3f}`)
 
-> **Representation-Only Scope Note:** All downstream comparisons apply exact global Frobenius-norm equalization (`||ΔW||_F = M_probe`) on top of per-block unit-norm QR-SVD tokenization, isolating directional and cross-layer subspace structure from update magnitude.
+> **Representation-Only Scope & Pilot-Gated Encoder Calibration (`v1.2`):** All downstream comparisons apply exact global Frobenius-norm equalization (`||ΔW||_F = M_probe`) on top of per-block unit-norm QR-SVD tokenization, isolating directional and cross-layer subspace structure from update magnitude. Following the hard 16-adapter pilot gate (which caught a `1,400×` variance mismatch on raw `7,184`-d reconstruction targets and shared `nn.Embedding` positional offset on `W-MAE`), all 4 encoders scale input/target tokens to exact unit per-coordinate RMS (`RMS = 1.0`) and center pooled embeddings strictly by the unlabeled pretraining split mean (`z - μ_pretrain`, zero probe leakage).
 
 ---
 

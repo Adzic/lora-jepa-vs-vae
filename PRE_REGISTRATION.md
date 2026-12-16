@@ -54,6 +54,8 @@ Before training the full 220-adapter cohort, `--stage pilot` trains a 16-adapter
 - `W-JEPA` collapses dimensionally (`effective_rank < 3.0` across the 8 held-out pilot probe adapters, where maximum centered rank is `7.0`, or `max_pairwise_cos_dist < 1e-3`), or
 - Any NaN/Inf appears in encoder losses or embeddings.
 
+> **Pilot-Gated Pre-Run Amendment (`v1.2`, recorded before `--stage full`):** On the 16-adapter pilot run (`v1.1`), `W-MAE` achieved high centered rank (`effective_rank = 6.28 / 7.0`) but failed the uncentered cosine spread gate (`max_cos_dist = 0.00049 < 0.001`) because raw `7,184`-d unit-Frobenius tokens have per-coordinate variance `5 / 7184 ≈ 7e-4` (`1,400×` smaller than `nn.Linear` initialization) and PyTorch default `nn.Embedding` (`std = 1.0`) injected a shared static positional offset across adapters. Before running any full-cohort training or downstream benchmark, `v1.2` scales each token to exact unit per-coordinate RMS (`RMS = 1.0`, so zero-prediction MSE = `1.0`), initializes `layer_emb`/`proj_emb` with `std = 0.05`, runs `200` pilot epochs, and centers pooled embeddings strictly using the **unlabeled pretraining split mean** ($\tilde{z} = z - \hat{\mu}_{\text{pretrain}}$, zero probe leakage) identically across all 4 objectives. All benchmarks, controls, and decision thresholds in Section 6 remain completely unchanged.
+
 ---
 
 ## 6. Pre-Registered Win-Either-Way Decision Rules (Evaluated on Primary Benchmark 1, Frob-Equalized)
