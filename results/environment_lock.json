@@ -1,0 +1,24 @@
+{
+  "script_version": "v1.1",
+  "python": "3.13.18",
+  "platform": "Linux-6.6.159+-x86_64-with-glibc2.39",
+  "gpu": {
+    "gpu_name": "NVIDIA L4",
+    "vram_gb": 22.03,
+    "compute_capability": "8.9",
+    "native_bf16": true
+  },
+  "base_model": "Qwen/Qwen2.5-0.5B-Instruct",
+  "base_model_sha": "7ae557604adf67be50417f59c2c2f167def9a775",
+  "packages": {
+    "torch": "2.14.1+cu130",
+    "transformers": "5.24.1",
+    "peft": "0.22.0",
+    "datasets": "5.0.1",
+    "safetensors": "0.8.0",
+    "sklearn": "1.6.1",
+    "scipy": "1.16.3",
+    "numpy": "2.4.6",
+    "pandas": "2.2.3"
+  }
+}

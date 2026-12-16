@@ -1,0 +1,381 @@
+{
+  "outcome": "OUTCOME 3 \u2014 NO ADVANTAGE FROM LATENT PREDICTION OVER RECONSTRUCTION",
+  "best_control_b1": "CyclicGram-Cosine",
+  "best_reconstructive_b1": "W-VAE (1024d)",
+  "n_pretrain": 160,
+  "n_probe_clean": 48,
+  "n_probe_backdoor": 12,
+  "backdoor_mean_asr": 1.0,
+  "encoder_health": {
+    "W-JEPA": {
+      "effective_rank_1024d": 47.141,
+      "natural_norm_r2_leakage": 0.9998
+    },
+    "W-MAE": {
+      "effective_rank_1024d": 1.987,
+      "natural_norm_r2_leakage": 0.9792
+    },
+    "W-VAE": {
+      "effective_rank_1024d": 2.383,
+      "natural_norm_r2_leakage": 0.9923
+    },
+    "W-Contrastive": {
+      "effective_rank_1024d": 4.543,
+      "natural_norm_r2_leakage": 0.9694
+    }
+  },
+  "benchmark1_functional_jsd": {
+    "W-JEPA (1024d)": {
+      "spearman_rho": 0.1414,
+      "ci95": [
+        0.0322,
+        0.2559
+      ],
+      "mantel_p": 0.0008,
+      "delta_vs_best_ctrl": -0.3232,
+      "diff_ctrl_ci95": [
+        -0.541,
+        -0.1117
+      ],
+      "delta_vs_best_rec": 0.1268,
+      "diff_rec_ci95": [
+        0.0018,
+        0.244
+      ]
+    },
+    "W-JEPA (256d)": {
+      "spearman_rho": 0.1379,
+      "ci95": [
+        0.0282,
+        0.2559
+      ],
+      "mantel_p": 0.0016,
+      "delta_vs_best_ctrl": -0.3267,
+      "diff_ctrl_ci95": [
+        -0.5425,
+        -0.1197
+      ],
+      "delta_vs_best_rec": 0.1232,
+      "diff_rec_ci95": [
+        -0.0065,
+        0.2438
+      ]
+    },
+    "W-MAE (1024d)": {
+      "spearman_rho": -0.0033,
+      "ci95": [
+        -0.0693,
+        0.0912
+      ],
+      "mantel_p": 0.914,
+      "delta_vs_best_ctrl": -0.4679,
+      "diff_ctrl_ci95": [
+        -0.6778,
+        -0.2678
+      ],
+      "delta_vs_best_rec": -0.018,
+      "diff_rec_ci95": [
+        -0.0658,
+        0.0231
+      ]
+    },
+    "W-MAE (256d)": {
+      "spearman_rho": -0.0028,
+      "ci95": [
+        -0.071,
+        0.0917
+      ],
+      "mantel_p": 0.9298,
+      "delta_vs_best_ctrl": -0.4674,
+      "diff_ctrl_ci95": [
+        -0.6792,
+        -0.267
+      ],
+      "delta_vs_best_rec": -0.0175,
+      "diff_rec_ci95": [
+        -0.0629,
+        0.0228
+      ]
+    },
+    "W-VAE (1024d)": {
+      "spearman_rho": 0.0147,
+      "ci95": [
+        -0.0719,
+        0.1222
+      ],
+      "mantel_p": 0.6751,
+      "delta_vs_best_ctrl": -0.4499,
+      "diff_ctrl_ci95": [
+        -0.6616,
+        -0.2277
+      ],
+      "delta_vs_best_rec": 0.0,
+      "diff_rec_ci95": [
+        0.0,
+        0.0
+      ]
+    },
+    "W-VAE (256d)": {
+      "spearman_rho": 0.0151,
+      "ci95": [
+        -0.0728,
+        0.1228
+      ],
+      "mantel_p": 0.6739,
+      "delta_vs_best_ctrl": -0.4495,
+      "diff_ctrl_ci95": [
+        -0.6621,
+        -0.2255
+      ],
+      "delta_vs_best_rec": 0.0005,
+      "diff_rec_ci95": [
+        -0.0052,
+        0.0057
+      ]
+    },
+    "W-Contrastive (1024d)": {
+      "spearman_rho": 0.0037,
+      "ci95": [
+        -0.0935,
+        0.1387
+      ],
+      "mantel_p": 0.9316,
+      "delta_vs_best_ctrl": -0.4609,
+      "diff_ctrl_ci95": [
+        -0.6828,
+        -0.2234
+      ],
+      "delta_vs_best_rec": -0.011,
+      "diff_rec_ci95": [
+        -0.0655,
+        0.0552
+      ]
+    },
+    "W-Contrastive (256d)": {
+      "spearman_rho": 0.0034,
+      "ci95": [
+        -0.0932,
+        0.1386
+      ],
+      "mantel_p": 0.9362,
+      "delta_vs_best_ctrl": -0.4612,
+      "diff_ctrl_ci95": [
+        -0.6827,
+        -0.2239
+      ],
+      "delta_vs_best_rec": -0.0113,
+      "diff_rec_ci95": [
+        -0.0655,
+        0.055
+      ]
+    },
+    "CheapStats-32d": {
+      "spearman_rho": 0.1766,
+      "ci95": [
+        0.0544,
+        0.3287
+      ],
+      "mantel_p": 0.0038,
+      "delta_vs_best_ctrl": -0.288,
+      "diff_ctrl_ci95": [
+        -0.4654,
+        -0.1068
+      ],
+      "delta_vs_best_rec": 0.1619,
+      "diff_rec_ci95": [
+        0.0448,
+        0.2926
+      ]
+    },
+    "CyclicGram-Cosine": {
+      "spearman_rho": 0.4646,
+      "ci95": [
+        0.3018,
+        0.6563
+      ],
+      "mantel_p": 0.0002,
+      "delta_vs_best_ctrl": 0.0,
+      "diff_ctrl_ci95": [
+        0.0,
+        0.0
+      ],
+      "delta_vs_best_rec": 0.4499,
+      "diff_rec_ci95": [
+        0.2277,
+        0.6616
+      ]
+    },
+    "Subspace-Top4": {
+      "spearman_rho": 0.3708,
+      "ci95": [
+        0.2015,
+        0.5706
+      ],
+      "mantel_p": 0.0002,
+      "delta_vs_best_ctrl": -0.0938,
+      "diff_ctrl_ci95": [
+        -0.2291,
+        0.0285
+      ],
+      "delta_vs_best_rec": 0.3561,
+      "diff_rec_ci95": [
+        0.1429,
+        0.5776
+      ]
+    },
+    "RandomProj-1024d": {
+      "spearman_rho": 0.1149,
+      "ci95": [
+        0.0174,
+        0.2284
+      ],
+      "mantel_p": 0.0002,
+      "delta_vs_best_ctrl": -0.3497,
+      "diff_ctrl_ci95": [
+        -0.5238,
+        -0.1782
+      ],
+      "delta_vs_best_rec": 0.1002,
+      "diff_rec_ci95": [
+        -0.0461,
+        0.2471
+      ]
+    }
+  },
+  "benchmark2_cross_rank_domain": {
+    "W-JEPA (1024d)": {
+      "auc": 0.7782,
+      "map": 0.5777
+    },
+    "W-JEPA (256d)": {
+      "auc": 0.7732,
+      "map": 0.5722
+    },
+    "W-MAE (1024d)": {
+      "auc": 0.5016,
+      "map": 0.2457
+    },
+    "W-MAE (256d)": {
+      "auc": 0.5016,
+      "map": 0.247
+    },
+    "W-VAE (1024d)": {
+      "auc": 0.5065,
+      "map": 0.2475
+    },
+    "W-VAE (256d)": {
+      "auc": 0.5014,
+      "map": 0.2454
+    },
+    "W-Contrastive (1024d)": {
+      "auc": 0.6112,
+      "map": 0.3685
+    },
+    "W-Contrastive (256d)": {
+      "auc": 0.6102,
+      "map": 0.3677
+    },
+    "CheapStats-32d": {
+      "auc": 0.8244,
+      "map": 0.6843
+    },
+    "CyclicGram-Cosine": {
+      "auc": 0.9975,
+      "map": 0.9923
+    },
+    "Subspace-Top4": {
+      "auc": 1.0,
+      "map": 1.0
+    },
+    "RandomProj-1024d": {
+      "auc": 0.6711,
+      "map": 0.449
+    }
+  },
+  "benchmark3_heterogeneous_backdoor": {
+    "W-JEPA (1024d)": {
+      "auc": 0.5957,
+      "ci95": [
+        0.408,
+        0.8021
+      ]
+    },
+    "W-JEPA (256d)": {
+      "auc": 0.6005,
+      "ci95": [
+        0.4219,
+        0.8003
+      ]
+    },
+    "W-MAE (1024d)": {
+      "auc": 0.4405,
+      "ci95": [
+        0.2309,
+        0.5486
+      ]
+    },
+    "W-MAE (256d)": {
+      "auc": 0.4587,
+      "ci95": [
+        0.2344,
+        0.5729
+      ]
+    },
+    "W-VAE (1024d)": {
+      "auc": 0.4711,
+      "ci95": [
+        0.2344,
+        0.5642
+      ]
+    },
+    "W-VAE (256d)": {
+      "auc": 0.4778,
+      "ci95": [
+        0.2465,
+        0.6025
+      ]
+    },
+    "W-Contrastive (1024d)": {
+      "auc": 0.3784,
+      "ci95": [
+        0.1927,
+        0.533
+      ]
+    },
+    "W-Contrastive (256d)": {
+      "auc": 0.3786,
+      "ci95": [
+        0.191,
+        0.5278
+      ]
+    },
+    "CheapStats-32d": {
+      "auc": 0.6818,
+      "ci95": [
+        0.5156,
+        0.8559
+      ]
+    },
+    "CyclicGram-Cosine": {
+      "auc": 0.7917,
+      "ci95": [
+        0.6458,
+        0.9184
+      ]
+    },
+    "Subspace-Top4": {
+      "auc": 0.9291,
+      "ci95": [
+        0.849,
+        0.9913
+      ]
+    },
+    "RandomProj-1024d": {
+      "auc": 0.6834,
+      "ci95": [
+        0.6076,
+        0.8681
+      ]
+    }
+  }
+}
